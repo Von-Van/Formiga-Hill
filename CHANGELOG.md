@@ -6,17 +6,28 @@ version is tagged.
 
 ## 0.69.1 (2026-11-27)
 
-Hill is built on Formiga Desktop 0.69.1 and reads travel version 7, so it takes trips from
-every Desktop it took them from before, and from 0.69.1 a companion with the new anatomy.
+Hill is built on Formiga Desktop 0.69.1 and reads travel version 8, so it takes trips from
+every Desktop it took them from before, and from 0.69.1 a companion with the new anatomy and
+how its companions feel about one another.
 
 - A companion generated or restyled on Desktop 0.69.1 with antlers, ear tufts, a ruff, a brushy
   tail tip or a plume tail comes up the hill wearing them. Hill 0.69.0 turns such a trip away as
   too new; trips without them travel to either.
 - Travellers are drawn with Desktop 0.69.1's art: what a companion wears sits where its turned
   body puts it. The scene pictures Hill is checked against are drawn again to match.
-- Built again on Desktop 0.69.1 as re-released with companions' feelings about one another
-  (save version 36). Trips still travel at version 7 and carry nothing new, so a visit plays as
-  before; a colony saved by the re-released Desktop can be rehearsed with `--from-save`.
+- Companions bring their feelings about one another up the hill. Desktop 0.69.1's trips say
+  how each pair stands, in its notebook's words (best friends, rivals, shy of, cross with, …),
+  and who feels a one-sided one. A pair with something between them is not paired up, teamed or
+  counted as close friends; a wary companion keeps its distance in free play; rivals pull on
+  opposite sides at the tug-of-war and glare at each other in the sack race; and a story's
+  `rival_of` picks real rivals first.
+- Where it shows: a traveller's card at the station says how it stands with the others, the
+  notice board has a "Getting on" note, each expedition's page in the journal remembers how the
+  party got on, and stories can ask with a new `standing:` condition (see PACKAGES.md).
+- None of it goes back to Desktop: a receipt asks for nothing new. A trip from an earlier
+  Desktop, which says nothing of standings, plays exactly as before, and a word a later Desktop
+  adds is read as no particular standing. A colony saved by Desktop 0.69.1 can be rehearsed with
+  `--from-save`.
 
 ## 0.69.0 (2026-11-27)
 

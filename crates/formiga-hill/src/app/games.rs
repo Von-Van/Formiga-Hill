@@ -188,6 +188,12 @@ fn happenings(
             Event::HelpedUp { helper, racer } => {
                 Told::Line(format!("{} stops to help {} up.", who(helper), who(racer)))
             }
+            // Desktop's rivals are called that: it is what they are.
+            Event::Glare { racer, rival } if cast.rivals(racer, rival) => Told::Line(format!(
+                "Rivals {} and {} glare at each other as they pass.",
+                who(racer),
+                who(rival)
+            )),
             Event::Glare { racer, rival } => Told::Line(format!(
                 "{} and {} glare at each other as they pass.",
                 who(racer),

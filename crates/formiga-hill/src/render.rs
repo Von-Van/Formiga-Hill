@@ -459,9 +459,7 @@ fn woods_moment(cast: &Cast, at: f32, daylight: daylight::Daylight) -> Canvas {
         .iter()
         .find_map(|member| member.parent().map(|parent| vec![parent, member.id]));
     let party: Vec<cast::Id> = family.unwrap_or_else(|| cast.ids().take(2).collect());
-    let close_pair = cast
-        .bond(party[0], party[party.len() - 1])
-        .is_some_and(|bond| bond.warmth >= formiga_travel::Band::High);
+    let close_pair = cast.close(party[0], party[party.len() - 1]);
     let mut glade = woods::open(cast, &party, 0.0);
     let outset = woods::rummage::Outset {
         party,
@@ -726,9 +724,7 @@ fn foray_moment(cast: &Cast, at: f32, daylight: daylight::Daylight) -> Canvas {
         .iter()
         .find_map(|member| member.parent().map(|parent| vec![parent, member.id]));
     let party: Vec<cast::Id> = family.unwrap_or_else(|| cast.ids().take(2).collect());
-    let close_pair = cast
-        .bond(party[0], party[party.len() - 1])
-        .is_some_and(|bond| bond.warmth >= formiga_travel::Band::High);
+    let close_pair = cast.close(party[0], party[party.len() - 1]);
     let mut lane = hedgerow::open(cast, &party, 0.0, &sample_arrangement());
     lane.set_daylight(daylight);
     let outset = Outset {
@@ -777,9 +773,7 @@ fn track_moment(cast: &Cast, at: f32, daylight: daylight::Daylight) -> Canvas {
         .iter()
         .find_map(|member| member.parent().map(|parent| vec![parent, member.id]));
     let party: Vec<cast::Id> = family.unwrap_or_else(|| cast.ids().take(2).collect());
-    let close_pair = cast
-        .bond(party[0], party[party.len() - 1])
-        .is_some_and(|bond| bond.warmth >= formiga_travel::Band::High);
+    let close_pair = cast.close(party[0], party[party.len() - 1]);
     let mut ground = track::open(cast, &party, 0.0, &sample_arrangement());
     ground.set_daylight(daylight);
     let outset = Outset {

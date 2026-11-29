@@ -207,8 +207,10 @@ pub fn strength(character: &Character) -> f32 {
 
 /// Whether a pair is close enough to pull in rhythm.
 fn close(cast: &Cast, a: Id, b: Id) -> bool {
-    cast.bond(a, b)
-        .is_some_and(|bond| bond.warmth >= Band::High && bond.friction < bond.warmth)
+    cast.close(a, b)
+        && cast
+            .bond(a, b)
+            .is_some_and(|bond| bond.friction < bond.warmth)
 }
 
 /// Whether a companion cheers its side on.
@@ -253,7 +255,9 @@ pub fn sort(cast: &Cast, pullers: &[(Id, Character)]) -> (Vec<Id>, Vec<Id>) {
     for a in 0..count {
         for b in a + 1..count {
             let (ida, idb) = (pullers[a].0, pullers[b].0);
-            if cast.at_odds(ida, idb) {
+            // Rivals, and a pair with something between them just now, are as well apart as a
+            // pair at odds.
+            if cast.dont_get_on(ida, idb) {
                 pairs.push((a, b, -1.0, 1.0));
             } else if let Some(bond) = cast.bond(ida, idb)
                 && bond.warmth >= Band::Medium
@@ -681,7 +685,7 @@ impl TugOfWar {
                     self.pullers[a].together *= 1.15;
                     self.pullers[b].together *= 1.15;
                     self.remarks.push(Event::InStep { a: ida, b: idb });
-                } else if cast.at_odds(ida, idb) {
+                } else if cast.dont_get_on(ida, idb) {
                     let rhythm = self.pullers[a].rhythm;
                     self.pullers[b].rhythm = (rhythm + 0.5).fract();
                     self.pullers[a].together *= 0.86;
@@ -1392,6 +1396,28 @@ mod tests {
             left.contains(&ids[0]),
             left.contains(&ids[1]),
             "the two who don't get on were put together"
+        );
+    }
+
+    #[test]
+    fn rivals_are_sorted_onto_opposite_sides_however_fond_their_bands_say_they_are() {
+        // The two strongest are close by their bands, which would keep them together; but
+        // Desktop says they are rivals, so each pulls for a different side.
+        let cast = crate::cast::standing_sample(
+            |snapshot| {
+                *snapshot = of_strength(|index| index >= 3);
+                bond(snapshot, 3, 4, Band::High, Band::None);
+            },
+            &[(3, 4, formiga_travel::Standing::Rivals, None)],
+            &[],
+        );
+        let ids: Vec<Id> = cast.ids().collect();
+        assert!(!close(&cast, ids[3], ids[4]) && cast.rivals(ids[3], ids[4]));
+        let (left, _) = sort(&cast, &characters(&cast));
+        assert_ne!(
+            left.contains(&ids[3]),
+            left.contains(&ids[4]),
+            "the rivals were put together"
         );
     }
 

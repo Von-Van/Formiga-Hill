@@ -379,7 +379,13 @@ impl Director {
                 _ => false,
             },
             Condition::Rivals(a, b) => match (self.player(*a), self.player(*b)) {
-                (Some(a), Some(b)) => cast.at_odds(a, b),
+                (Some(a), Some(b)) => cast.dont_get_on(a, b),
+                _ => false,
+            },
+            Condition::Standing(a, b, wanted) => match (self.player(*a), self.player(*b)) {
+                (Some(a), Some(b)) => cast.standing(a, b).is_some_and(|(standing, felt_by)| {
+                    standing == *wanted && (!standing.one_sided() || felt_by == Some(a))
+                }),
                 _ => false,
             },
             Condition::Not(inner) => !self.holds(inner, cast),
@@ -462,6 +468,59 @@ mod tests {
     use super::*;
     use crate::story::lines::Lines;
     use crate::story::script::parse_story;
+
+    #[test]
+    fn a_standing_condition_holds_from_the_side_that_feels_it() {
+        use formiga_travel::Standing;
+        let story = parse_story(
+            r#"
+            [story]
+            id = "test"
+            title = "title"
+            area = "clubhouse"
+            start = "one"
+            [roles.host]
+            order = 1
+            select = ["any"]
+            [roles.guest]
+            order = 2
+            select = ["any"]
+            [[scenes]]
+            id = "one"
+            beats = [ { celebrate = "all" } ]
+            "#,
+            &Lines::parse(r#"title = "Test""#).unwrap(),
+            1,
+            2,
+        )
+        .unwrap();
+        let mut older = formiga_travel::sample::snapshot();
+        older.standings.clear();
+        older.feelings.clear();
+        let plain = Cast::new(older).unwrap();
+        let director = Director::new(story, &plain, 1).unwrap();
+        let players = director.players();
+        let index = |id: Id| plain.members.iter().position(|m| m.id == id).unwrap();
+        let (host, guest) = (index(players[0]), index(players[1]));
+        let standing = |a, b, word| Condition::Standing(a, b, word);
+        let shy = crate::cast::standing_sample(
+            |_| {},
+            &[(host, guest, Standing::ShyOf, Some(host))],
+            &[],
+        );
+        assert!(director.holds(&standing(0, 1, Standing::ShyOf), &shy));
+        assert!(
+            !director.holds(&standing(1, 0, Standing::ShyOf), &shy),
+            "the guest is not shy of the host"
+        );
+        assert!(!director.holds(&standing(0, 1, Standing::Rivals), &shy));
+        assert!(director.holds(&Condition::Rivals(0, 1), &shy));
+        let rivals =
+            crate::cast::standing_sample(|_| {}, &[(host, guest, Standing::Rivals, None)], &[]);
+        assert!(director.holds(&standing(1, 0, Standing::Rivals), &rivals));
+        // A trip from before travel version 8 says nothing of how a pair stands.
+        assert!(!director.holds(&standing(0, 1, Standing::Polite), &plain));
+    }
 
     #[test]
     fn a_meanwhile_beat_waits_for_anyone_still_busy_with_the_one_before() {

@@ -488,6 +488,7 @@ impl SackRace {
                     .copied()
                     .filter(|other| {
                         other != id
+                            && !cast.strained(*id, *other)
                             && cast.bond(*id, *other).is_some_and(|bond| {
                                 bond.warmth >= formiga_travel::Band::Medium
                                     && bond.friction < bond.warmth
@@ -497,7 +498,7 @@ impl SackRace {
                 let rivals = ids
                     .iter()
                     .copied()
-                    .filter(|other| other != id && cast.at_odds(*id, *other))
+                    .filter(|other| other != id && cast.dont_get_on(*id, *other))
                     .collect();
                 Racer {
                     id: *id,
