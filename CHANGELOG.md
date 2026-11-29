@@ -14,6 +14,9 @@ every Desktop it took them from before, and from 0.69.1 a companion with the new
   too new; trips without them travel to either.
 - Travellers are drawn with Desktop 0.69.1's art: what a companion wears sits where its turned
   body puts it. The scene pictures Hill is checked against are drawn again to match.
+- Built again on Desktop 0.69.1 as re-released with companions' feelings about one another
+  (save version 36). Trips still travel at version 7 and carry nothing new, so a visit plays as
+  before; a colony saved by the re-released Desktop can be rehearsed with `--from-save`.
 
 ## 0.69.0 (2026-11-27)
 
