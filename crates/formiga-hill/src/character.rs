@@ -175,16 +175,6 @@ impl BondMoment {
         }
     }
 
-    /// The pose and face it shows `elapsed` seconds in, for a scene that draws its own frames.
-    pub fn pose_at(self, elapsed: f32) -> (Gesture, ExpressionKind) {
-        let (first, second, split) = self.poses();
-        if elapsed < split * self.seconds() {
-            first
-        } else {
-            second
-        }
-    }
-
     /// The moment as two beats, the sign Desktop shows over it on the first.
     pub fn beats(self) -> [Beat; 2] {
         let ((first, first_face), (second, second_face), split) = self.poses();
@@ -816,8 +806,6 @@ mod tests {
                 (second.clip, second.expression),
                 (BodyClip::Gesture(two), two_face)
             );
-            assert_eq!(moment.pose_at(0.0), (one, one_face));
-            assert_eq!(moment.pose_at(moment.seconds() - 0.01), (two, two_face));
         }
         assert_eq!(
             BondMoment::SquareUp.poses().0.0,
