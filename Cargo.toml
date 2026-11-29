@@ -15,9 +15,9 @@ publish = false
 [workspace.dependencies]
 # Formiga Desktop's shared crates, all three from the same Desktop release so their types agree.
 # Move all three to a new release's tag together.
-formiga-art = { git = "https://github.com/Von-Van/Formiga-Desktop", branch = "desktop-travel-feelings" }
-formiga-core = { git = "https://github.com/Von-Van/Formiga-Desktop", branch = "desktop-travel-feelings" }
-formiga-travel = { git = "https://github.com/Von-Van/Formiga-Desktop", branch = "desktop-travel-feelings" }
+formiga-art = { git = "https://github.com/Von-Van/Formiga-Desktop", branch = "main" }
+formiga-core = { git = "https://github.com/Von-Van/Formiga-Desktop", branch = "main" }
+formiga-travel = { git = "https://github.com/Von-Van/Formiga-Desktop", branch = "main" }
 
 anyhow = "1.0.104"
 directories = "5.0.1"

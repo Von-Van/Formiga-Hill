@@ -24,6 +24,11 @@ how its companions feel about one another.
 - Where it shows: a traveller's card at the station says how it stands with the others, the
   notice board has a "Getting on" note, each expedition's page in the journal remembers how the
   party got on, and stories can ask with a new `standing:` condition (see PACKAGES.md).
+- Desktop 0.69.1's bond moments, in Desktop's own poses: rivals square up before the sack race
+  and across the tug-of-war rope; when a tug-of-war is lost, a close friend of one who lost goes
+  to it in the hay, a guardian or feisty sort standing up to a winner it doesn't get on with and
+  anyone else comforting it (one shy of that winner only comforts); and best friends bounce for
+  joy together as the train comes in. With motion reduced the poses are held, not played.
 - None of it goes back to Desktop: a receipt asks for nothing new. A trip from an earlier
   Desktop, which says nothing of standings, plays exactly as before, and a word a later Desktop
   adds is read as no particular standing. A colony saved by Desktop 0.69.1 can be rehearsed with

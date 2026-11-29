@@ -122,6 +122,103 @@ pub enum Idea {
     FollowParent(Id),
 }
 
+/// A moment between two that only happens because of how they get on: Formiga Desktop's own bond
+/// moments, played here with the same two poses and faces Desktop draws them with
+/// (`formiga_core::BeatKind`'s `StandUp`, `Comfort`, `Reunion` and `SquareUp`), split where
+/// Desktop splits them and lasting as long.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BondMoment {
+    /// A look at what happened to its friend, then squared up with a foot going.
+    StandUp,
+    /// A paw out to a friend who has had a fright or a fall, then close in with both.
+    Comfort,
+    /// A bounce for joy with a best friend, then a little dance.
+    Reunion,
+    /// Chin up at a rival, then down low and wound up, ready to go.
+    SquareUp,
+}
+
+impl BondMoment {
+    /// How long the whole moment lasts, in seconds: Desktop's own lengths.
+    pub const fn seconds(self) -> f32 {
+        match self {
+            Self::StandUp => 2.2,
+            Self::Comfort => 2.6,
+            Self::Reunion => 2.8,
+            Self::SquareUp => 2.4,
+        }
+    }
+
+    /// Its two poses, each with its face, and the share of the moment the first takes.
+    pub const fn poses(self) -> ((Gesture, ExpressionKind), (Gesture, ExpressionKind), f32) {
+        match self {
+            Self::StandUp => (
+                (Gesture::Watch, ExpressionKind::Startled),
+                (Gesture::Stomp, ExpressionKind::Determined),
+                0.2,
+            ),
+            Self::Comfort => (
+                (Gesture::Reach, ExpressionKind::Worried),
+                (Gesture::Tend, ExpressionKind::Affectionate),
+                0.3,
+            ),
+            Self::Reunion => (
+                (Gesture::Cheer, ExpressionKind::Joy),
+                (Gesture::Bop, ExpressionKind::Affectionate),
+                0.4,
+            ),
+            Self::SquareUp => (
+                (Gesture::Strut, ExpressionKind::Smug),
+                (Gesture::Crouch, ExpressionKind::Determined),
+                0.55,
+            ),
+        }
+    }
+
+    /// The pose and face it shows `elapsed` seconds in, for a scene that draws its own frames.
+    pub fn pose_at(self, elapsed: f32) -> (Gesture, ExpressionKind) {
+        let (first, second, split) = self.poses();
+        if elapsed < split * self.seconds() {
+            first
+        } else {
+            second
+        }
+    }
+
+    /// The moment as two beats, the sign Desktop shows over it on the first.
+    pub fn beats(self) -> [Beat; 2] {
+        let ((first, first_face), (second, second_face), split) = self.poses();
+        let seconds = self.seconds();
+        let cue = match self {
+            Self::StandUp => Cue::Huff,
+            Self::Comfort | Self::Reunion => Cue::Heart,
+            Self::SquareUp => Cue::Sparkle,
+        };
+        [
+            Beat::new(first, first_face, seconds * split).cue(cue),
+            Beat::new(second, second_face, seconds * (1.0 - split)),
+        ]
+    }
+}
+
+impl Character {
+    /// How it takes a friend's part when something has gone against the friend: a guardian, or
+    /// a feisty sort, stands up to whoever did it; anyone else goes to its friend instead. One
+    /// that keeps away from whoever did it only ever comforts. With nobody to blame, everyone
+    /// comforts.
+    pub fn takes_part(&self, someone_to_blame: bool, wary_of_them: bool) -> BondMoment {
+        let a = self.axes;
+        let stands_up = self.kind == TemperamentKind::Guardian
+            || a.feistiness >= 0.65
+            || (a.boldness >= 0.6 && a.feistiness >= 0.5);
+        if stands_up && someone_to_blame && !wary_of_them {
+            BondMoment::StandUp
+        } else {
+            BondMoment::Comfort
+        }
+    }
+}
+
 /// Who is about that this traveller might go to.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Company {
@@ -698,6 +795,50 @@ impl Character {
 mod tests {
     use super::*;
     use crate::cast::sample;
+
+    #[test]
+    fn a_bond_moment_is_desktops_two_poses_for_as_long_as_desktop_plays_it() {
+        for moment in [
+            BondMoment::StandUp,
+            BondMoment::Comfort,
+            BondMoment::Reunion,
+            BondMoment::SquareUp,
+        ] {
+            let [first, second] = moment.beats();
+            let ((one, one_face), (two, two_face), split) = moment.poses();
+            assert!((first.seconds + second.seconds - moment.seconds()).abs() < 1e-4);
+            assert!((first.seconds - moment.seconds() * split).abs() < 1e-4);
+            assert_eq!(
+                (first.clip, first.expression),
+                (BodyClip::Gesture(one), one_face)
+            );
+            assert_eq!(
+                (second.clip, second.expression),
+                (BodyClip::Gesture(two), two_face)
+            );
+            assert_eq!(moment.pose_at(0.0), (one, one_face));
+            assert_eq!(moment.pose_at(moment.seconds() - 0.01), (two, two_face));
+        }
+        assert_eq!(
+            BondMoment::SquareUp.poses().0.0,
+            Gesture::Strut,
+            "chin up at a rival first"
+        );
+    }
+
+    #[test]
+    fn a_guardian_or_a_feisty_friend_stands_up_and_anyone_else_comforts() {
+        let guardian = with(TemperamentKind::Guardian, |_| {});
+        let gentle = with(TemperamentKind::Sweetheart, |axes| {
+            axes.feistiness = 0.1;
+            axes.boldness = 0.3;
+        });
+        assert_eq!(guardian.takes_part(true, false), BondMoment::StandUp);
+        assert_eq!(gentle.takes_part(true, false), BondMoment::Comfort);
+        // Shy of whoever did it, or nobody to blame: it goes to its friend instead.
+        assert_eq!(guardian.takes_part(true, true), BondMoment::Comfort);
+        assert_eq!(guardian.takes_part(false, false), BondMoment::Comfort);
+    }
 
     fn with(kind: TemperamentKind, tune: impl FnOnce(&mut Axes)) -> Character {
         let mut character = Character::of(&sample().members[0]);

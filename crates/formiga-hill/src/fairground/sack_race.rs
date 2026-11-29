@@ -14,7 +14,7 @@ use super::gear;
 use super::{LINE_GAP, Path, line_up, sizes};
 use crate::actor::Step;
 use crate::cast::{Cast, Id};
-use crate::character::{Beat, Character, Cue};
+use crate::character::{Beat, BondMoment, Character, Cue};
 use crate::dice::Dice;
 use crate::playground::{Playground, Prop};
 use formiga_art::{BodyClip, ExpressionKind};
@@ -114,6 +114,11 @@ pub enum Event {
         racer: Id,
     },
     Glare {
+        racer: Id,
+        rival: Id,
+    },
+    /// Two of Desktop's rivals square up at the line before the start.
+    SquareUp {
         racer: Id,
         rival: Id,
     },
@@ -224,6 +229,10 @@ struct Racer {
     kind_hearted: bool,
     friends: Vec<Id>,
     rivals: Vec<Id>,
+    /// One of Desktop's rivals in the race, whom it squares up to at the line, until it has.
+    squares_up_to: Option<Id>,
+    /// When it squared up to its rival, if it has.
+    squaring_since: Option<f32>,
     /// Its little one, or its parent, racing too.
     little_one: Option<Id>,
     parent: Option<Id>,
@@ -500,6 +509,10 @@ impl SackRace {
                     .copied()
                     .filter(|other| other != id && cast.dont_get_on(*id, *other))
                     .collect();
+                let squares_up_to = ids
+                    .iter()
+                    .copied()
+                    .find(|other| other != id && cast.rivals(*id, *other));
                 Racer {
                     id: *id,
                     lane,
@@ -522,6 +535,8 @@ impl SackRace {
                     kind_hearted: a.affection >= 0.7 || c.kind == TemperamentKind::Sweetheart,
                     friends,
                     rivals,
+                    squares_up_to,
+                    squaring_since: None,
                     little_one,
                     parent: c.parent.filter(|parent| chosen.contains(parent)),
                     tumbles: 0,
@@ -656,10 +671,37 @@ impl SackRace {
                 racer.doing_since = now;
             }
         }
-        let settled = self
+        // Rivals square up once both are at the line, the later to arrive answering the first.
+        let at_the_line: Vec<Id> = self
             .racers
             .iter()
-            .all(|racer| racer.doing == Doing::AtTheLine && now - racer.doing_since > 0.6);
+            .filter(|racer| racer.doing == Doing::AtTheLine)
+            .map(|racer| racer.id)
+            .collect();
+        for racer in &mut self.racers {
+            if let Some(rival) = racer.squares_up_to
+                && racer.doing == Doing::AtTheLine
+                && at_the_line.contains(&rival)
+            {
+                racer.squares_up_to = None;
+                racer.squaring_since = Some(now);
+                if racer.id < rival {
+                    self.events.push(Event::SquareUp {
+                        racer: racer.id,
+                        rival,
+                    });
+                }
+            }
+        }
+        let squaring = BondMoment::SquareUp.seconds();
+        let settled = self.racers.iter().all(|racer| {
+            racer.doing == Doing::AtTheLine
+                && now - racer.doing_since > 0.6
+                && racer.squares_up_to.is_none()
+                && racer
+                    .squaring_since
+                    .is_none_or(|since| now - since > squaring)
+        });
         if settled {
             self.ready_steady(now);
         }
@@ -1116,7 +1158,23 @@ impl SackRace {
                     .racers
                     .iter()
                     .any(|r| matches!(r.doing, Doing::Jumped { .. }));
-                if jumped {
+                let squaring = racer
+                    .squaring_since
+                    .map(|since| now - since)
+                    .filter(|elapsed| *elapsed < BondMoment::SquareUp.seconds());
+                if let Some(elapsed) = squaring
+                    && matches!(self.phase, Phase::LiningUp { .. })
+                {
+                    // With motion reduced, the second pose is held throughout: down low and
+                    // ready to go.
+                    let (gesture, face) = if self.reduce_motion {
+                        BondMoment::SquareUp.poses().1
+                    } else {
+                        BondMoment::SquareUp.pose_at(elapsed)
+                    };
+                    look.clip = BodyClip::Gesture(gesture);
+                    look.face = face;
+                } else if jumped {
                     look.face = ExpressionKind::Curious;
                 } else if matches!(self.phase, Phase::Steady { .. }) {
                     look.clip = BodyClip::Gesture(Gesture::Crouch);
@@ -1731,6 +1789,55 @@ mod tests {
         assert!(widest < 25.0, "they were {widest} apart");
         let time = |id: Id| run.results.iter().find(|(r, _)| *r == id).unwrap().1;
         assert!(time(parent) >= time(mini) && time(parent) - time(mini) < 4.0);
+    }
+
+    #[test]
+    fn rivals_square_up_at_the_line_and_the_start_waits_for_them() {
+        let cast = crate::cast::standing_sample(
+            |_| {},
+            &[(1, 3, formiga_travel::Standing::Rivals, None)],
+            &[],
+        );
+        let (a, b) = (cast.members[1].id, cast.members[3].id);
+        let (mut ground, mut race) = ready(&cast);
+        race.start(&mut ground, &cast, &[a, b], 6.0);
+        let mut struts = 0;
+        let run = run(&mut ground, &mut race, &cast, 6.0, 300.0, |race, _, now| {
+            if matches!(race.phase, Phase::LiningUp { .. }) {
+                for index in 0..race.racers.len() {
+                    if race.look(index, now).clip == BodyClip::Gesture(Gesture::Strut) {
+                        struts += 1;
+                    }
+                }
+            }
+        });
+        let squared = run
+            .events
+            .iter()
+            .position(|e| {
+                *e == Event::SquareUp {
+                    racer: a.min(b),
+                    rival: a.max(b),
+                }
+            })
+            .expect("the rivals squared up");
+        let steady = run.events.iter().position(|e| *e == Event::Steady).unwrap();
+        assert!(squared < steady);
+        assert!(struts > 0, "chins up at the line");
+        // A race of two who are only polite has nobody squaring up.
+        let polite = crate::cast::standing_sample(
+            |_| {},
+            &[(1, 3, formiga_travel::Standing::Polite, None)],
+            &[],
+        );
+        let (mut ground, mut race) = ready(&polite);
+        race.start(&mut ground, &polite, &[a, b], 6.0);
+        let run = run_race(&mut ground, &mut race, &polite);
+        assert!(!run.iter().any(|e| matches!(e, Event::SquareUp { .. })));
+    }
+
+    fn run_race(ground: &mut Playground, race: &mut SackRace, cast: &Cast) -> Vec<Event> {
+        run(ground, race, cast, 6.0, 300.0, |_, _, _| {}).events
     }
 
     #[test]

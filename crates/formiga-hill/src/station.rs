@@ -11,10 +11,14 @@ mod scenery;
 mod train;
 
 use crate::cast::{Cast, Id, Member};
+use crate::character::BondMoment;
 use crate::daylight::{Daylight, Nightlights};
 use crate::hilltop::Arrangement;
 use crate::paint::{blit, ellipse, rgba};
-use formiga_art::{AnimationSpec, Canvas, CreatureRenderer, FRAME_SIZE};
+use formiga_art::{
+    AnimationSpec, BodyClip, Canvas, CreatureRenderer, EyelidPose, FRAME_SIZE, FaceRenderState,
+    GazeDirection,
+};
 use formiga_core::ActionKind;
 use journey::Place;
 use train::{Passenger, Train};
@@ -38,6 +42,8 @@ pub struct Station {
     travelers: Vec<StationTraveler>,
     reduce_motion: bool,
     journey: Journey,
+    /// When an arrival settled on the platform, for best friends' bounce of joy at being here.
+    settled_at: Option<f32>,
     /// What shines after dark, and the hour's light.
     nightlights: Nightlights,
     daylight: Daylight,
@@ -70,6 +76,66 @@ pub struct StationTraveler {
     spec: AnimationSpec,
     /// So a platform of companions does not breathe in step.
     phase: f32,
+    /// For one with a best friend on the trip (Desktop's own word for the pair), its bounce of
+    /// joy and little dance with that friend once the train is in: Desktop's reunion, turned
+    /// to face the friend.
+    greeting: Option<Greeting>,
+}
+
+/// A best friend's greeting on the platform: each of the reunion's two poses, frame by frame.
+struct Greeting {
+    first: (AnimationSpec, Vec<Canvas>),
+    second: (AnimationSpec, Vec<Canvas>),
+}
+
+impl Greeting {
+    fn new(traveler: &Member, facing_right: bool, reduce_motion: bool) -> Self {
+        let ((first, first_face), (second, second_face), _) = BondMoment::Reunion.poses();
+        let pose = |gesture, expression| {
+            let clip = BodyClip::Gesture(gesture);
+            let spec = AnimationSpec::for_clip(clip);
+            // With motion reduced, each pose is held: an authored still rather than a slow dance.
+            let count = if reduce_motion { 1 } else { spec.frames };
+            let frames = (0..count)
+                .map(|frame| {
+                    CreatureRenderer::render_dressed_composited_frame(
+                        traveler.genome(),
+                        traveler.dress,
+                        clip,
+                        frame,
+                        facing_right,
+                        reduce_motion,
+                        FaceRenderState {
+                            expression,
+                            eyelids: EyelidPose::Open,
+                            gaze: GazeDirection::default(),
+                        },
+                    )
+                })
+                .collect();
+            (spec, frames)
+        };
+        Self {
+            first: pose(first, first_face),
+            second: pose(second, second_face),
+        }
+    }
+
+    /// Its frame `elapsed` seconds into the greeting, while it lasts.
+    fn frame(&self, elapsed: f32) -> Option<&Canvas> {
+        let moment = BondMoment::Reunion;
+        if !(0.0..moment.seconds()).contains(&elapsed) {
+            return None;
+        }
+        let split = moment.poses().2 * moment.seconds();
+        let ((spec, frames), into) = if elapsed < split {
+            (&self.first, elapsed)
+        } else {
+            (&self.second, elapsed - split)
+        };
+        let index = usize::from(crate::actor::frame_in(*spec, into)) % frames.len().max(1);
+        frames.get(index)
+    }
 }
 
 impl StationTraveler {
@@ -108,6 +174,21 @@ impl Station {
                 StationTraveler::new(traveler, center_x, stand_y, facing_right, reduce_motion)
             })
             .collect();
+        // Best friends greet each other once the train is in, each turned to the other.
+        let centres: Vec<(Id, i32)> = travelers
+            .iter()
+            .map(|traveler| (traveler.id, (traveler.bounds.0 + traveler.bounds.2) / 2))
+            .collect();
+        for (traveler, member) in travelers.iter_mut().zip(&cast.members) {
+            let best = centres.iter().find(|(other, _)| {
+                cast.standing(member.id, *other)
+                    .is_some_and(|(standing, _)| standing == formiga_travel::Standing::BestFriends)
+            });
+            if let Some(&(_, x)) = best {
+                let here = (traveler.bounds.0 + traveler.bounds.2) / 2;
+                traveler.greeting = Some(Greeting::new(member, x > here, reduce_motion));
+            }
+        }
         // Those further back are drawn first.
         travelers.sort_by_key(|traveler| traveler.bounds.3);
         let backdrop = scenery::backdrop(keepsakes, &Arrangement::new());
@@ -122,6 +203,7 @@ impl Station {
             travelers,
             reduce_motion,
             journey,
+            settled_at: None,
         }
     }
 
@@ -192,7 +274,16 @@ impl Station {
                 .finished(now, self.travelers.len(), self.reduce_motion)
         {
             self.journey = Journey::Here;
+            self.settled_at = Some(now);
         }
+    }
+
+    /// Whether best friends are greeting each other on the platform just now.
+    fn greeting(&self, now: f32) -> Option<f32> {
+        let elapsed = now - self.settled_at?;
+        (elapsed < BondMoment::Reunion.seconds()
+            && self.travelers.iter().any(|t| t.greeting.is_some()))
+        .then_some(elapsed)
     }
 
     /// Cuts an arrival short: everyone is simply on the platform.
@@ -233,6 +324,18 @@ impl Station {
     /// something else happens, as with reduced motion. While the train is coming or going it
     /// changes every frame, so this is only asked once it is still.
     pub fn next_change(&self, now: f32) -> Option<f32> {
+        if let Some(elapsed) = self.greeting(now) {
+            // Each pose's frames, or the change from one pose to the next with motion reduced.
+            let split = BondMoment::Reunion.poses().2 * BondMoment::Reunion.seconds();
+            let next = if self.reduce_motion && elapsed < split {
+                split - elapsed
+            } else if self.reduce_motion {
+                BondMoment::Reunion.seconds() - elapsed
+            } else {
+                1.0 / 12.0
+            };
+            return Some(now + next);
+        }
         if self.reduce_motion {
             return None;
         }
@@ -261,10 +364,12 @@ impl Station {
         } else {
             1 + ticks(JOURNEY_FRAMES_PER_SECOND)
         };
+        let greeting = self.greeting(now);
         self.travelers
             .iter()
             .map(|traveler| traveler.frame_at(now))
             .chain([ticks(scenery::SMOKE_STEPS_PER_SECOND), journey])
+            .chain(greeting.map(|elapsed| 1 + (elapsed * 12.0) as usize))
             .collect()
     }
 
@@ -277,8 +382,12 @@ impl Station {
         let count = self.travelers.len();
         let stage = self.journey.stage(now, count, self.reduce_motion);
         let mut passengers = Vec::new();
+        let greeting = self.greeting(now);
         for (traveler, place) in self.travelers.iter().zip(&stage.places) {
-            let frame = &traveler.frames[traveler.frame_at(now)];
+            let frame = greeting
+                .zip(traveler.greeting.as_ref())
+                .and_then(|(elapsed, greeting)| greeting.frame(elapsed))
+                .unwrap_or(&traveler.frames[traveler.frame_at(now)]);
             match *place {
                 Place::Platform { lift } => {
                     let (left, right) = (traveler.bounds.0, traveler.bounds.2);
@@ -405,6 +514,7 @@ impl StationTraveler {
             face,
             spec,
             phase: (traveler.id % 997) as f32 / 997.0 * 2.0,
+            greeting: None,
         }
     }
 }
@@ -441,6 +551,49 @@ mod tests {
             snapshot.travelers.push(extra);
         }
         Cast::new(snapshot).unwrap()
+    }
+
+    #[test]
+    fn best_friends_greet_each_other_once_the_train_is_in() {
+        let friends = crate::cast::standing_sample(
+            |_| {},
+            &[(1, 2, formiga_travel::Standing::BestFriends, None)],
+            &[],
+        );
+        let mut older = formiga_travel::sample::snapshot();
+        older.standings.clear();
+        let plain = Cast::new(older).unwrap();
+        let arrive = |cast: &Cast| {
+            let mut station = Station::new(cast, Journey::Arriving { since: 0.0 }, &[]);
+            let mut now = 0.0;
+            while !station.is_settled() && now < 120.0 {
+                now += 0.1;
+                station.update(now);
+            }
+            assert!(station.is_settled());
+            (station, now)
+        };
+        let (greeting, settled) = arrive(&friends);
+        let (quiet, same) = arrive(&plain);
+        assert_eq!(settled, same);
+        let greeters = greeting
+            .travelers
+            .iter()
+            .filter(|t| t.greeting.is_some())
+            .count();
+        assert_eq!(greeters, 2, "both of the pair, and nobody else");
+        assert!(quiet.travelers.iter().all(|t| t.greeting.is_none()));
+        let during = settled + 0.5;
+        assert_ne!(greeting.compose(during), quiet.compose(during));
+        assert!(greeting.next_change(during).is_some_and(|at| at > during));
+        let after = settled + BondMoment::Reunion.seconds() + 0.5;
+        assert_eq!(greeting.compose(after), quiet.compose(after));
+        // A station come back to, rather than arrived at, has no greeting.
+        let back = Station::new(&friends, Journey::Here, &[]);
+        assert_eq!(
+            back.compose(0.5),
+            Station::new(&plain, Journey::Here, &[]).compose(0.5)
+        );
     }
 
     #[test]
