@@ -127,9 +127,10 @@ impl Picnic {
                     let bond = cast.bond(*id, *other);
                     free && match pass {
                         0 => character.parent == Some(*other) || c.parent == Some(*id),
-                        1 => bond.is_some_and(|bond| bond.warmth >= Band::High),
+                        1 => cast.close(*id, *other),
                         _ => {
                             character.axes.playfulness >= 0.5
+                                && !cast.strained(*id, *other)
                                 && bond.is_some_and(|bond| bond.playfulness >= Band::Medium)
                         }
                     }

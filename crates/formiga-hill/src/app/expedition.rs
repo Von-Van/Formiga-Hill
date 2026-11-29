@@ -8,7 +8,7 @@ use crate::expedition::legs::{Input, LegEvent, Play};
 use crate::expedition::map::{self, Map, Opener, PLACES, Stop};
 use crate::expedition::{self, BASKET, Droughts, Ending, Event, Expedition, Known, Outset, Phase};
 use crate::finds::{self, AFAR, Tier};
-use crate::memories::{ColonyMemories, Homecoming, PAGES_KEPT};
+use crate::memories::{ColonyMemories, Homecoming, KeptStanding, PAGES_KEPT};
 use crate::playground::distance;
 use crate::track::crew;
 use crate::{falls, fishing, hedgerow, meadow, track, woods};
@@ -142,6 +142,7 @@ impl HillApp {
             .furthest
             .as_ref()
             .map_or(0, |furthest| furthest.depth);
+        let standings = KeptStanding::among(&self.arrival.cast, expedition.party());
         let home = Homecoming {
             party: expedition.party(),
             route: &route,
@@ -152,6 +153,7 @@ impl HillApp {
             fish: expedition.fish(),
             bugs: expedition.bugs(),
             maps: expedition.maps(),
+            standings: &standings,
         };
         let new = self.memories.back_from_the_expedition(&home);
         let count = found.len();
@@ -1024,6 +1026,14 @@ pub(super) fn journal(
             .collect();
         let party: Vec<String> = page.party.iter().map(|id| who(id)).collect();
         paper::name(ui, format!("With {}", who_went(&party)));
+        let between: Vec<String> = page
+            .standings
+            .iter()
+            .filter_map(|kept| kept.said(who))
+            .collect();
+        if !between.is_empty() {
+            paper::aside(ui, format!("{}.", between.join("; ")));
+        }
         paper::words(ui, capital(&route.join(" \u{2192} ")));
         if !page.found.is_empty() {
             let found: Vec<String> = page

@@ -185,6 +185,58 @@ pub struct ExpeditionPage {
     pub found: Vec<(String, String)>,
     /// Fish and bugs caught on the way, and let go.
     pub caught: Vec<String>,
+    /// How the party stood with each other as they went, in Desktop's word for it: kept from a
+    /// trip of travel version 8 or later, and only for what is worth saying.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub standings: Vec<KeptStanding>,
+}
+
+/// How two of an expedition's party stood with each other then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeptStanding {
+    /// The two, by Desktop id, lower first.
+    pub a: String,
+    pub b: String,
+    pub standing: formiga_travel::Standing,
+    /// For a one-sided standing, which of the two felt it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub felt_by: Option<String>,
+}
+
+impl KeptStanding {
+    /// How each pair of `party` stands just now, as the journal keeps it: plain politeness is not
+    /// worth a line, and a trip from before travel version 8 has nothing to keep.
+    pub fn among(cast: &crate::cast::Cast, party: &[u64]) -> Vec<Self> {
+        let mut kept = Vec::new();
+        for (index, &one) in party.iter().enumerate() {
+            for &other in &party[index + 1..] {
+                let Some((standing, felt_by)) = cast.standing(one, other) else {
+                    continue;
+                };
+                if standing == formiga_travel::Standing::Polite {
+                    continue;
+                }
+                let (a, b) = (one.min(other), one.max(other));
+                kept.push(Self {
+                    a: a.to_string(),
+                    b: b.to_string(),
+                    standing,
+                    felt_by: felt_by.map(|who| who.to_string()),
+                });
+            }
+        }
+        kept
+    }
+
+    /// The line the journal reads, in the past tense, from the side of whoever felt a one-sided
+    /// standing; `who` names a traveller by its id.
+    pub fn said(&self, who: &dyn Fn(&str) -> String) -> Option<String> {
+        let (one, other) = match &self.felt_by {
+            Some(felt) if *felt == self.b => (&self.b, &self.a),
+            _ => (&self.a, &self.b),
+        };
+        crate::cast::said(self.standing, &who(one), &who(other), true)
+    }
 }
 
 /// An expedition coming home: what `Memories::back_from_the_expedition` keeps of it.
@@ -206,6 +258,8 @@ pub struct Homecoming<'a> {
     pub bugs: &'a [(&'a str, f32, u64)],
     /// Torn maps found on the way, by who found each.
     pub maps: &'a [u64],
+    /// How the party stood with each other as they went.
+    pub standings: &'a [KeptStanding],
 }
 
 /// An adventure coming home: what `Memories::back_from_an_adventure` keeps of it.
@@ -696,6 +750,7 @@ impl Memories {
                 .map(|(id, by)| ((*id).to_owned(), by.to_string()))
                 .collect(),
             caught,
+            standings: home.standings.to_vec(),
         });
         let over = colony.expedition_pages.len().saturating_sub(PAGES_KEPT);
         colony.expedition_pages.drain(..over);
@@ -1742,6 +1797,67 @@ mod tests {
     }
 
     #[test]
+    fn an_expeditions_page_keeps_how_its_party_stood_and_says_it_from_the_side_that_felt_it() {
+        use formiga_travel::Standing;
+        let mut snapshot = formiga_travel::sample::snapshot();
+        let ids: Vec<u64> = snapshot.travelers.iter().map(|t| t.id.0).collect();
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        let pair =
+            |one: u64, other: u64, standing, felt_by: Option<u64>| formiga_travel::TravelStanding {
+                a: formiga_travel::TravelerId(one.min(other)),
+                b: formiga_travel::TravelerId(one.max(other)),
+                standing,
+                felt_by: felt_by.map(formiga_travel::TravelerId),
+            };
+        snapshot.standings = vec![
+            pair(a, b, Standing::ShyOf, Some(b.max(a))),
+            pair(a, c, Standing::Polite, None),
+            pair(b, c, Standing::Rivals, None),
+        ];
+        let cast = crate::cast::Cast::new(snapshot).unwrap();
+        let kept = KeptStanding::among(&cast, &[a, b, c]);
+        assert_eq!(kept.len(), 2, "politeness is not worth a line: {kept:?}");
+        let mut memories = Memories::open(None, "c");
+        memories.back_from_the_expedition(&Homecoming {
+            party: &[a, b, c],
+            standings: &kept,
+            ..Default::default()
+        });
+        let bytes = serde_json::to_vec(memories.colony()).unwrap();
+        let read: ColonyMemories = serde_json::from_slice(&bytes).unwrap();
+        let page = &read.expedition_pages[0];
+        assert_eq!(page.standings, kept);
+        let who = |id: &str| {
+            cast.member(id.parse().unwrap())
+                .map_or("someone".to_owned(), |member| member.name.clone())
+        };
+        let shy = if b > a { b } else { a };
+        let other = if shy == a { b } else { a };
+        assert_eq!(
+            page.standings[0].said(&who),
+            Some(format!(
+                "{} was shy of {}",
+                who(&shy.to_string()),
+                who(&other.to_string())
+            ))
+        );
+        assert_eq!(
+            page.standings[1].said(&who),
+            Some(format!(
+                "{} and {} were rivals",
+                who(&b.min(c).to_string()),
+                who(&b.max(c).to_string())
+            ))
+        );
+        // A page from before kept no standings, and still reads.
+        let old: ExpeditionPage = serde_json::from_str(
+            r#"{"route": [], "stops": [], "party": ["7"], "found": [], "caught": []}"#,
+        )
+        .unwrap();
+        assert!(old.standings.is_empty());
+    }
+
+    #[test]
     fn an_expedition_is_remembered_with_who_found_what_and_how_far_it_went() {
         let mut memories = Memories::open(None, "c");
         let home = Homecoming {
@@ -1754,6 +1870,7 @@ mod tests {
             fish: &[("perch", 21.0, 9)],
             bugs: &[("ladybird", 6.5, 7)],
             maps: &[],
+            standings: &[],
         };
         let new = memories.back_from_the_expedition(&home);
         assert_eq!(new, vec!["pinecone", "falls_pearl"]);

@@ -276,8 +276,18 @@ Add `when = "<condition>"` to any beat to play it only when the condition holds.
 | `high:<role>.<scale>`, `low:<role>.<scale>` | that role is high (at least 0.65) or low (at most 0.35) on a scale |
 | `close:<role>,<role>` | the two are close friends |
 | `rivals:<role>,<role>` | the two don't get on |
+| `standing:<role>,<role>=<standing>` | the two stand that way, in Formiga Desktop's word for it (see below); for `shy_of` and `cross_with`, the first role is the one who feels it |
 
 Put `!` in front of any condition to mean its opposite: `!flag:shared`.
+
+The standings are how Formiga Desktop's notebook words a pair:
+
+`keep_apart`, `rivals`, `shy_of`, `cross_with`, `squabbles`, `best_friends`, `mischief`,
+`odd_couple`, `cozy`, `playmates`, `warming_up`, `polite`
+
+A colony sent by a Desktop from before 0.69.1 says nothing of how its pairs stand, so a
+`standing:` condition never holds for it; write the story so it reads well either way.
+`rival_of:<role>` picks Desktop's rivals first, then anyone else that role doesn't get on with.
 
 ## Localisation
 

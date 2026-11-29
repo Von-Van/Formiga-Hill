@@ -16,7 +16,7 @@ use super::gear;
 use super::{LINE_GAP, Path, line_up, sizes};
 use crate::actor::Step;
 use crate::cast::{Cast, Id};
-use crate::character::{Beat, Character, Cue};
+use crate::character::{Beat, BondMoment, Character, Cue};
 use crate::dice::Dice;
 use crate::playground::{Playground, Prop};
 use formiga_art::{BodyClip, ExpressionKind};
@@ -148,10 +148,27 @@ pub enum Event {
     Cheers {
         puller: Id,
     },
+    /// Two of Desktop's rivals, one on each side, square up across the rope before the strain.
+    SquareUp {
+        a: Id,
+        b: Id,
+    },
     /// One side has drawn the other over the line, `took` seconds after "pull!".
     Won {
         side: Side,
         took: f32,
+    },
+    /// A close friend of one who lost goes to it in the hay.
+    Comforts {
+        friend: Id,
+        loser: Id,
+    },
+    /// A close friend of one who lost stands up for it, to a winner the loser doesn't get on
+    /// with.
+    StandsUp {
+        friend: Id,
+        loser: Id,
+        to: Id,
     },
     /// Everyone has laughed it off and gone back to playing.
     AllDone,
@@ -207,8 +224,10 @@ pub fn strength(character: &Character) -> f32 {
 
 /// Whether a pair is close enough to pull in rhythm.
 fn close(cast: &Cast, a: Id, b: Id) -> bool {
-    cast.bond(a, b)
-        .is_some_and(|bond| bond.warmth >= Band::High && bond.friction < bond.warmth)
+    cast.close(a, b)
+        && cast
+            .bond(a, b)
+            .is_some_and(|bond| bond.friction < bond.warmth)
 }
 
 /// Whether a companion cheers its side on.
@@ -253,7 +272,9 @@ pub fn sort(cast: &Cast, pullers: &[(Id, Character)]) -> (Vec<Id>, Vec<Id>) {
     for a in 0..count {
         for b in a + 1..count {
             let (ida, idb) = (pullers[a].0, pullers[b].0);
-            if cast.at_odds(ida, idb) {
+            // Rivals, and a pair with something between them just now, are as well apart as a
+            // pair at odds.
+            if cast.dont_get_on(ida, idb) {
                 pairs.push((a, b, -1.0, 1.0));
             } else if let Some(bond) = cast.bond(ida, idb)
                 && bond.warmth >= Band::Medium
@@ -400,6 +421,26 @@ pub struct TugOfWar {
     remarks: Vec<Event>,
     remarked: usize,
     clock: f32,
+    /// Desktop's rivals pulling against each other, who square up before the strain, and when
+    /// they will have done.
+    squares: Vec<(Id, Id)>,
+    squared_until: Option<f32>,
+    /// For each puller, a close friend who would take its part if it lost, and the one on the
+    /// other side it doesn't get on with, if any: read once from the cast as the bout starts.
+    friends: Vec<Friend>,
+    /// How long everyone laughs it off: longer while a friend is on its way to one who lost.
+    laughing_for: f32,
+}
+
+/// A close friend who takes a puller's part if it loses.
+#[derive(Clone, Copy, Debug)]
+struct Friend {
+    puller: Id,
+    friend: Id,
+    /// Someone on the other side the puller doesn't get on with: whom a friend stands up to.
+    culprit: Option<Id>,
+    /// Whether the friend keeps away from that one, so only ever comforts.
+    wary: bool,
 }
 
 impl Default for TugOfWar {
@@ -428,6 +469,10 @@ impl TugOfWar {
             remarks: Vec::new(),
             remarked: 0,
             clock: 0.0,
+            squares: Vec::new(),
+            squared_until: None,
+            friends: Vec::new(),
+            laughing_for: LAUGH_SECS,
         }
     }
 
@@ -563,6 +608,36 @@ impl TugOfWar {
             .copied()
             .filter(|id| !left.contains(id) && !right.contains(id))
             .collect();
+        self.squares = left
+            .iter()
+            .flat_map(|a| right.iter().map(move |b| (*a, *b)))
+            .filter(|(a, b)| cast.rivals(*a, *b))
+            .collect();
+        self.squared_until = None;
+        self.laughing_for = LAUGH_SECS;
+        let others = |id: Id| everyone.iter().copied().filter(move |other| *other != id);
+        self.friends = self
+            .pullers
+            .iter()
+            .filter_map(|puller| {
+                let friend = cast.closest_friend(puller.id, others(puller.id))?;
+                let across = if left.contains(&puller.id) {
+                    &right
+                } else {
+                    &left
+                };
+                let culprit = across
+                    .iter()
+                    .copied()
+                    .find(|other| *other != friend && cast.dont_get_on(puller.id, *other));
+                Some(Friend {
+                    puller: puller.id,
+                    friend,
+                    culprit,
+                    wary: culprit.is_some_and(|culprit| cast.keeps_away(friend, culprit)),
+                })
+            })
+            .collect();
         let mut reserved: Vec<Id> = self.pullers.iter().map(|p| p.id).collect();
         reserved.extend(&self.watchers);
         ground.reserve(reserved);
@@ -681,7 +756,7 @@ impl TugOfWar {
                     self.pullers[a].together *= 1.15;
                     self.pullers[b].together *= 1.15;
                     self.remarks.push(Event::InStep { a: ida, b: idb });
-                } else if cast.at_odds(ida, idb) {
+                } else if cast.dont_get_on(ida, idb) {
                     let rhythm = self.pullers[a].rhythm;
                     self.pullers[b].rhythm = (rhythm + 0.5).fract();
                     self.pullers[a].together *= 0.86;
@@ -746,7 +821,21 @@ impl TugOfWar {
                         (at.0 - p.home.0).abs() < 1.0 && (at.1 - p.home.1).abs() < 1.0
                     }) && !ground.walking(p.id)
                 });
-                if all_there || now - since > TAKING_UP_SECS {
+                // Rivals square up across the rope once everyone is in place, and the strain
+                // waits for them.
+                if all_there && !self.squares.is_empty() && self.squared_until.is_none() {
+                    self.squared_until = Some(now + BondMoment::SquareUp.seconds());
+                    for &(a, b) in &self.squares {
+                        self.events.push(Event::SquareUp { a, b });
+                        for (me, them) in [(a, b), (b, a)] {
+                            let mut steps = vec![Step::Face(them)];
+                            steps.extend(BondMoment::SquareUp.beats().map(Step::Beat));
+                            ground.direct(me, steps, now);
+                        }
+                    }
+                }
+                let squaring = self.squared_until.is_some_and(|until| now < until);
+                if (all_there && !squaring) || now - since > TAKING_UP_SECS {
                     for puller in &mut self.pullers {
                         ground.teleport(puller.id, puller.home);
                         puller.shown = None;
@@ -799,7 +888,7 @@ impl TugOfWar {
                 }
             }
             Phase::Over { since, winners } => {
-                if now - since >= LAUGH_SECS {
+                if now - since >= self.laughing_for {
                     self.finish(ground, winners, now);
                 }
             }
@@ -989,10 +1078,75 @@ impl TugOfWar {
                 ground.direct(id, vec![Step::Beat(cheer), Step::Beat(watch)], now);
             }
         }
+        self.take_their_part(ground, winners, now);
         self.phase = Phase::Over {
             since: now,
             winners,
         };
+    }
+
+    /// A close friend of each who lost, if it did not lose too, goes over to it in the hay: a
+    /// guardian or a feisty sort to stand up for it, facing whoever on the winning side it
+    /// doesn't get on with, and anyone else to comfort it. Each friend takes one part, and each
+    /// who lost is seen to by one friend at most.
+    fn take_their_part(&mut self, ground: &mut Playground, winners: Side, now: f32) {
+        let lost: Vec<Id> = self
+            .pullers
+            .iter()
+            .filter(|p| p.side != winners)
+            .map(|p| p.id)
+            .collect();
+        let mut busy: Vec<Id> = Vec::new();
+        for friend in self.friends.clone() {
+            if !lost.contains(&friend.puller)
+                || lost.contains(&friend.friend)
+                || busy.contains(&friend.friend)
+                || busy.contains(&friend.puller)
+            {
+                continue;
+            }
+            let Some(character) = ground.character(friend.friend).cloned() else {
+                continue;
+            };
+            let Some(&(_, lies)) = self.tumbles.iter().find(|(id, _)| *id == friend.puller) else {
+                continue;
+            };
+            busy.extend([friend.friend, friend.puller]);
+            let moment = character.takes_part(friend.culprit.is_some(), friend.wary);
+            let beside = (lies.0 - 16.0 * winners.sign(), lies.1 + 2.0);
+            let way = ground.position(friend.friend).map_or(0.0, |at| {
+                ((at.0 - beside.0).powi(2) + (at.1 - beside.1).powi(2)).sqrt()
+            });
+            // It hurries over: someone it is fond of is down.
+            let mut steps = vec![Step::Stride { to: beside }];
+            match (moment, friend.culprit) {
+                (BondMoment::StandUp, Some(to)) => {
+                    steps.push(Step::Face(to));
+                    self.events.push(Event::StandsUp {
+                        friend: friend.friend,
+                        loser: friend.puller,
+                        to,
+                    });
+                }
+                _ => {
+                    steps.push(Step::Face(friend.puller));
+                    self.events.push(Event::Comforts {
+                        friend: friend.friend,
+                        loser: friend.puller,
+                    });
+                }
+            }
+            steps.extend(moment.beats().map(Step::Beat));
+            steps.push(Step::Beat(Beat::new(
+                ActionKind::Idle,
+                ExpressionKind::Content,
+                600.0,
+            )));
+            ground.direct(friend.friend, steps, now);
+            // Long enough to get there, at no quicker than a walk, and see it through.
+            let there = way / character.walk_speed().max(1.0);
+            self.laughing_for = self.laughing_for.max(there + moment.seconds() + 0.5);
+        }
     }
 
     /// Up out of the hay, laughing, and everyone back to playing.
@@ -1392,6 +1546,125 @@ mod tests {
             left.contains(&ids[0]),
             left.contains(&ids[1]),
             "the two who don't get on were put together"
+        );
+    }
+
+    #[test]
+    fn rivals_square_up_across_the_rope_before_the_strain() {
+        let cast = crate::cast::standing_sample(
+            |snapshot| *snapshot = grown_ups(),
+            &[(0, 1, formiga_travel::Standing::Rivals, None)],
+            &[],
+        );
+        let ids: Vec<Id> = cast.ids().collect();
+        let sides = (vec![ids[0], ids[2]], vec![ids[1], ids[3]]);
+        let (events, _) = bout(&cast, Some(sides.clone()));
+        let squared = events
+            .iter()
+            .position(|e| {
+                *e == Event::SquareUp {
+                    a: ids[0],
+                    b: ids[1],
+                }
+            })
+            .expect("the rivals squared up");
+        let pull = events.iter().position(|e| *e == Event::Pull).unwrap();
+        assert!(squared < pull);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, Event::SquareUp { .. }))
+                .count(),
+            1
+        );
+        // Without Desktop's word for them, nobody squares up.
+        let plain = Cast::new(grown_ups()).unwrap();
+        let (events, _) = bout(&plain, Some(sides));
+        assert!(!events.iter().any(|e| matches!(e, Event::SquareUp { .. })));
+    }
+
+    /// The first puller, weak and alone, loses to two strong ones; the second watches, and is its
+    /// close friend.
+    fn a_loser_and_its_friend(
+        tune: impl Fn(&mut TravelSnapshot),
+        standings: &[(usize, usize, formiga_travel::Standing, Option<usize>)],
+        feelings: &[(usize, usize, Band, Band)],
+    ) -> (Vec<Event>, Vec<Id>) {
+        let cast = crate::cast::standing_sample(
+            |snapshot| {
+                *snapshot = of_strength(|index| index >= 2);
+                bond(snapshot, 0, 1, Band::High, Band::None);
+                tune(snapshot);
+            },
+            standings,
+            feelings,
+        );
+        let ids: Vec<Id> = cast.ids().collect();
+        let (events, _) = bout(&cast, Some((vec![ids[0]], vec![ids[2], ids[3]])));
+        assert_eq!(won(&events), Some(Side::Right), "{events:?}");
+        (events, ids)
+    }
+
+    #[test]
+    fn a_close_friend_goes_to_comfort_one_who_lost() {
+        let (events, ids) = a_loser_and_its_friend(|_| {}, &[], &[]);
+        assert!(
+            events.contains(&Event::Comforts {
+                friend: ids[1],
+                loser: ids[0]
+            }),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_guardian_stands_up_for_a_friend_who_lost_unless_it_is_shy_of_the_winner() {
+        let guardian = |snapshot: &mut TravelSnapshot| {
+            snapshot.travelers[1].character.temperament = TemperamentKind::Guardian.into();
+            bond(snapshot, 0, 2, Band::Low, Band::High);
+        };
+        let (events, ids) = a_loser_and_its_friend(guardian, &[], &[]);
+        assert!(
+            events.contains(&Event::StandsUp {
+                friend: ids[1],
+                loser: ids[0],
+                to: ids[2]
+            }),
+            "{events:?}"
+        );
+        let (events, ids) = a_loser_and_its_friend(
+            guardian,
+            &[(1, 2, formiga_travel::Standing::ShyOf, Some(1))],
+            &[(1, 2, Band::Medium, Band::None)],
+        );
+        assert!(
+            events.contains(&Event::Comforts {
+                friend: ids[1],
+                loser: ids[0]
+            }),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn rivals_are_sorted_onto_opposite_sides_however_fond_their_bands_say_they_are() {
+        // The two strongest are close by their bands, which would keep them together; but
+        // Desktop says they are rivals, so each pulls for a different side.
+        let cast = crate::cast::standing_sample(
+            |snapshot| {
+                *snapshot = of_strength(|index| index >= 3);
+                bond(snapshot, 3, 4, Band::High, Band::None);
+            },
+            &[(3, 4, formiga_travel::Standing::Rivals, None)],
+            &[],
+        );
+        let ids: Vec<Id> = cast.ids().collect();
+        assert!(!close(&cast, ids[3], ids[4]) && cast.rivals(ids[3], ids[4]));
+        let (left, _) = sort(&cast, &characters(&cast));
+        assert_ne!(
+            left.contains(&ids[3]),
+            left.contains(&ids[4]),
+            "the rivals were put together"
         );
     }
 

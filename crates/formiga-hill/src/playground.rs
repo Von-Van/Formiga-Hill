@@ -1069,7 +1069,7 @@ impl Playground {
             for other in self.actors.iter().filter(|other| other.id != id) {
                 let apart = distance(spot, other.destination());
                 nearest = nearest.min(apart);
-                if apart < 80.0 && cast.at_odds(id, other.id) {
+                if apart < 80.0 && cast.keeps_away(id, other.id) {
                     score -= 200.0;
                 }
             }

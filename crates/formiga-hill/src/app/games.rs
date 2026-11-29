@@ -188,8 +188,19 @@ fn happenings(
             Event::HelpedUp { helper, racer } => {
                 Told::Line(format!("{} stops to help {} up.", who(helper), who(racer)))
             }
+            // Desktop's rivals are called that: it is what they are.
+            Event::Glare { racer, rival } if cast.rivals(racer, rival) => Told::Line(format!(
+                "Rivals {} and {} glare at each other as they pass.",
+                who(racer),
+                who(rival)
+            )),
             Event::Glare { racer, rival } => Told::Line(format!(
                 "{} and {} glare at each other as they pass.",
+                who(racer),
+                who(rival)
+            )),
+            Event::SquareUp { racer, rival } => Told::Line(format!(
+                "Rivals {} and {} square up at the line.",
                 who(racer),
                 who(rival)
             )),
@@ -355,6 +366,22 @@ fn happenings(
                 "{} pulls all the harder beside {}.",
                 who(parent),
                 who(little)
+            )),
+            Event::SquareUp { a, b } => Told::Line(format!(
+                "Rivals {} and {} square up across the rope.",
+                who(a),
+                who(b)
+            )),
+            Event::Comforts { friend, loser } => Told::Line(format!(
+                "{} goes over to comfort {} in the hay.",
+                who(friend),
+                who(loser)
+            )),
+            Event::StandsUp { friend, loser, to } => Told::Line(format!(
+                "{} stands up for {}, and stamps a foot at {}.",
+                who(friend),
+                who(loser),
+                who(to)
             )),
             Event::Pull => Told::Line("\u{201c}Pull!\u{201d}".to_owned()),
             Event::Slack { puller } => {

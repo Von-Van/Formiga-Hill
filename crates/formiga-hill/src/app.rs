@@ -1612,7 +1612,40 @@ fn describe(cast: &Cast, id: Id) -> Vec<String> {
     {
         lines.push(format!("Closest to {}", friend.name));
     }
+    lines.extend(standings(cast, id));
     lines
+}
+
+/// How a traveller stands with each of the others, in Desktop's words, for its tooltip: one line
+/// each, the one-sided ones said from the side of whoever feels them. Plain politeness goes
+/// unsaid, and a trip from before travel version 8 has nothing to say.
+fn standings(cast: &Cast, id: Id) -> Vec<String> {
+    use formiga_travel::Standing;
+    cast.members
+        .iter()
+        .filter(|other| other.id != id)
+        .filter_map(|other| {
+            let (standing, felt_by) = cast.standing(id, other.id)?;
+            let name = &other.name;
+            Some(match (standing, felt_by) {
+                (Standing::KeepApart, _) => format!("Keeps apart from {name}"),
+                (Standing::Rivals, _) => format!("Rivals with {name}"),
+                (Standing::ShyOf | Standing::CrossWith, Some(who)) if who != id => {
+                    cast.standing_said(id, other.id, false)?
+                }
+                (Standing::ShyOf, _) => format!("Shy of {name}"),
+                (Standing::CrossWith, _) => format!("Cross with {name}"),
+                (Standing::Squabbles, _) => format!("Squabbles with {name}"),
+                (Standing::BestFriends, _) => format!("Best friends with {name}"),
+                (Standing::Mischief, _) => format!("Gets up to mischief with {name}"),
+                (Standing::OddCouple, _) => format!("An odd couple with {name}"),
+                (Standing::Cozy, _) => format!("Cozy with {name}"),
+                (Standing::Playmates, _) => format!("Playmates with {name}"),
+                (Standing::WarmingUp, _) => format!("Warming up to {name}"),
+                (Standing::Polite | Standing::Unknown, _) => return None,
+            })
+        })
+        .collect()
 }
 
 /// A list as it reads in a sentence: "Pip", "Pip and Moss", "Pip, Moss and Fern".
@@ -1651,6 +1684,36 @@ fn plural(count: usize) -> &'static str {
 mod tests {
     use super::*;
     use crate::cast::sample;
+
+    #[test]
+    fn a_travellers_card_says_how_it_stands_with_the_others_from_its_own_side() {
+        use formiga_travel::Standing;
+        let cast = crate::cast::standing_sample(
+            |_| {},
+            &[
+                (1, 2, Standing::Rivals, None),
+                (1, 3, Standing::ShyOf, Some(3)),
+                (1, 4, Standing::CrossWith, Some(1)),
+                (1, 5, Standing::Polite, None),
+            ],
+            &[],
+        );
+        let name = |index: usize| cast.members[index].name.clone();
+        let lines = standings(&cast, cast.members[1].id);
+        assert_eq!(
+            lines,
+            vec![
+                format!("Rivals with {}", name(2)),
+                format!("{} is shy of {}", name(3), name(1)),
+                format!("Cross with {}", name(4)),
+            ]
+        );
+        assert!(describe(&cast, cast.members[1].id).ends_with(&lines));
+        // A trip from before travel version 8 adds nothing to the card.
+        let mut older = formiga_travel::sample::snapshot();
+        older.standings.clear();
+        assert!(standings(&Cast::new(older).unwrap(), cast.members[1].id).is_empty());
+    }
 
     #[test]
     fn a_scene_reaches_the_screen_as_egui_would_read_its_bytes() {
