@@ -68,9 +68,10 @@ fn choose(
         Selector::Habit(habit) => first(&|id| member(&id).is_some_and(|m| m.has_habit(*habit))),
         Selector::FriendOf(role) => cast.closest_friend(player(*role)?, free.iter().copied()),
         Selector::PlaymateOf(role) => cast.playmate(player(*role)?, free.iter().copied()),
+        // Desktop's rivals first, then anyone else it doesn't get on with.
         Selector::RivalOf(role) => {
             let other = player(*role)?;
-            first(&|id| cast.at_odds(other, id))
+            first(&|id| cast.rivals(other, id)).or_else(|| first(&|id| cast.dont_get_on(other, id)))
         }
         Selector::ParentOf(role) => {
             let parent = member(&player(*role)?)?.parent()?;

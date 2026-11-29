@@ -6,7 +6,7 @@
 
 use super::games::{reached, rings_rung};
 use super::{Area, Card, HillApp, Pointed, Stage, Visit, clock, listed, ordinal, paper};
-use crate::cast::Id;
+use crate::cast::{Cast, Id};
 use crate::character::Character;
 use crate::hilltop::Standing;
 use crate::memories::Trouble;
@@ -177,6 +177,10 @@ pub(super) struct Board {
     pub wishes: Vec<(String, Outing)>,
     /// Those whose wish has come true this visit.
     pub granted: Vec<String>,
+    /// How the most notable pairs on this trip stand, in Desktop's words, each a sentence:
+    /// whatever is between two just now first, then the closest. Empty for a trip from before
+    /// travel version 8.
+    pub getting_on: Vec<String>,
     pub visits: u32,
     /// Stories on the Clubhouse board, and the titles of those not yet told.
     pub stories: usize,
@@ -319,6 +323,14 @@ pub(super) fn notices(board: &Board) -> Vec<Notice> {
     }
     if !wishes.is_empty() {
         notes.push(notice("Wishes", wishes.join("\n")));
+    }
+    if !board.getting_on.is_empty() {
+        let lines: Vec<String> = board
+            .getting_on
+            .iter()
+            .map(|line| format!("{line}."))
+            .collect();
+        notes.push(notice("Getting on", lines.join("\n")));
     }
 
     let untold: Vec<&str> = board.untold.iter().map(String::as_str).collect();
@@ -550,6 +562,34 @@ pub(super) fn departures(board: &Board) -> Vec<Departure> {
     .collect()
 }
 
+/// The most pairs the notice board says anything about.
+const GETTING_ON_LINES: usize = 4;
+
+/// How the most notable pairs on the trip stand, for the notice board: those with something
+/// between them just now first, then the best friends, the mischief-makers and the odd couples,
+/// each pair once and in the order the colony keeps them. The rest go unsaid.
+fn getting_on(cast: &Cast) -> Vec<String> {
+    use formiga_travel::Standing;
+    let rank = |standing: Standing| match standing {
+        Standing::KeepApart | Standing::Rivals | Standing::ShyOf | Standing::CrossWith => Some(0),
+        Standing::BestFriends | Standing::Mischief | Standing::OddCouple => Some(1),
+        _ => None,
+    };
+    let ids: Vec<Id> = cast.ids().collect();
+    let mut pairs: Vec<(u8, Id, Id)> = ids
+        .iter()
+        .enumerate()
+        .flat_map(|(index, a)| ids[index + 1..].iter().map(move |b| (*a, *b)))
+        .filter_map(|(a, b)| Some((rank(cast.standing(a, b)?.0)?, a, b)))
+        .collect();
+    pairs.sort_by_key(|(rank, ..)| *rank);
+    pairs
+        .into_iter()
+        .filter_map(|(_, a, b)| cast.standing_said(a, b, false))
+        .take(GETTING_ON_LINES)
+        .collect()
+}
+
 impl HillApp {
     /// What the boards read, from the snapshot and Hill's memories of this colony.
     pub(super) fn board(&self) -> Board {
@@ -592,6 +632,7 @@ impl HillApp {
         Board {
             wishes,
             granted,
+            getting_on: getting_on(cast),
             visits: colony.visits,
             stories,
             untold,
@@ -828,6 +869,52 @@ mod tests {
     fn sample() -> Vec<Character> {
         let cast = Cast::new(formiga_travel::sample::snapshot()).unwrap();
         cast.members.iter().map(Character::of).collect()
+    }
+
+    #[test]
+    fn the_notice_board_says_how_the_most_notable_pairs_get_on() {
+        use formiga_travel::Standing;
+        let cast = crate::cast::standing_sample(
+            |_| {},
+            &[
+                (1, 2, Standing::Polite, None),
+                (2, 3, Standing::BestFriends, None),
+                (3, 4, Standing::ShyOf, Some(4)),
+                (1, 4, Standing::WarmingUp, None),
+            ],
+            &[(
+                4,
+                3,
+                formiga_travel::Band::Medium,
+                formiga_travel::Band::None,
+            )],
+        );
+        let name = |index: usize| cast.members[index].name.clone();
+        let lines = getting_on(&cast);
+        assert_eq!(
+            lines,
+            vec![
+                format!("{} is shy of {}", name(4), name(3)),
+                format!("{} and {} are best friends", name(2), name(3)),
+            ],
+            "what is between two first, and the unremarkable unsaid"
+        );
+        let notes = notices(&Board {
+            getting_on: lines,
+            ..Board::default()
+        });
+        let note = notes
+            .iter()
+            .find(|note| note.heading == "Getting on")
+            .unwrap();
+        assert!(note.text.ends_with("best friends."), "{}", note.text);
+        // A trip from before travel version 8 has nothing to say, and no note.
+        let mut older = formiga_travel::sample::snapshot();
+        older.standings.clear();
+        let older = Cast::new(older).unwrap();
+        assert!(getting_on(&older).is_empty());
+        let notes = notices(&Board::default());
+        assert!(!notes.iter().any(|note| note.heading == "Getting on"));
     }
 
     #[test]

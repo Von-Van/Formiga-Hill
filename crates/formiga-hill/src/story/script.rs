@@ -22,7 +22,7 @@
 
 use super::lines::{Lines, fill};
 use formiga_core::{Habit, TemperamentKind};
-use formiga_travel::Trait;
+use formiga_travel::{Standing, Trait};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -257,6 +257,8 @@ pub enum Condition {
     Low(usize, Axis),
     Close(usize, usize),
     Rivals(usize, usize),
+    /// The two stand as Desktop words it; for a one-sided standing, the first feels it.
+    Standing(usize, usize, Standing),
     Not(Box<Condition>),
 }
 
@@ -789,8 +791,42 @@ fn parse_plain_condition(
             let (a, b) = pair(argument)?;
             Condition::Rivals(a, b)
         }
+        "standing" => {
+            let (two, word) = argument
+                .split_once('=')
+                .ok_or("this needs two roles and a standing: a,b=rivals")?;
+            let (a, b) = pair(two)?;
+            Condition::Standing(a, b, parse_standing(word)?)
+        }
         _ => return Err(format!("\"{text}\" is not a condition this Hill knows")),
     })
+}
+
+/// Every standing a story can name, as packages write them: Desktop's words for how a pair
+/// stands, in the order its notebook ranks them.
+pub const STANDINGS: [&str; 12] = [
+    "keep_apart",
+    "rivals",
+    "shy_of",
+    "cross_with",
+    "squabbles",
+    "best_friends",
+    "mischief",
+    "odd_couple",
+    "cozy",
+    "playmates",
+    "warming_up",
+    "polite",
+];
+
+/// A standing by its identifier, `shy_of`.
+fn parse_standing(name: &str) -> Result<Standing, String> {
+    STANDINGS
+        .contains(&name)
+        .then(|| serde_json::from_value(serde_json::Value::String(name.to_owned())).ok())
+        .flatten()
+        .filter(|standing| *standing != Standing::Unknown)
+        .ok_or_else(|| format!("\"{name}\" is not a standing ({})", STANDINGS.join(", ")))
 }
 
 fn parse_kind(name: &str) -> Result<TemperamentKind, String> {
@@ -972,6 +1008,49 @@ mod tests {
             let error =
                 story(&format!("[[scenes]]\nid = \"one\"\nbeats = [ {beat} ]")).unwrap_err();
             assert!(error.contains(expected), "{beat} gave \"{error}\"");
+        }
+    }
+
+    #[test]
+    fn a_standing_condition_names_two_roles_and_one_of_desktops_words() {
+        let parsed = story(
+            r#"
+            [[scenes]]
+            id = "one"
+            beats = [
+              { celebrate = "all", when = "standing:host,friend=shy_of" },
+              { celebrate = "all", when = "!standing:friend,host=best_friends" },
+            ]
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.scenes[0].beats[0].when,
+            Some(Condition::Standing(0, 1, Standing::ShyOf))
+        );
+        assert_eq!(
+            parsed.scenes[0].beats[1].when,
+            Some(Condition::Not(Box::new(Condition::Standing(
+                1,
+                0,
+                Standing::BestFriends
+            ))))
+        );
+        for (when, expected) in [
+            ("standing:host,friend=frenemies", "not a standing"),
+            ("standing:host,friend=unknown", "not a standing"),
+            ("standing:host=rivals", "two roles"),
+            ("standing:host,friend", "a,b=rivals"),
+        ] {
+            let error = story(&format!(
+                "[[scenes]]\nid = \"one\"\nbeats = [ {{ celebrate = \"all\", when = \"{when}\" }} ]"
+            ))
+            .unwrap_err();
+            assert!(error.contains(expected), "{when} gave \"{error}\"");
+        }
+        // Every word a story can name is one Desktop writes.
+        for word in STANDINGS {
+            assert!(parse_standing(word).is_ok(), "{word}");
         }
     }
 
