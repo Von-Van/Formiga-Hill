@@ -868,6 +868,13 @@ impl Playground {
             .min_by(f32::total_cmp)
     }
 
+    /// The beat an actor is playing now, for a test that checks what is shown.
+    #[cfg(test)]
+    pub fn beat_of(&self, id: Id) -> Option<crate::character::Beat> {
+        self.index_of(id)
+            .and_then(|index| self.actors[index].current_beat().copied())
+    }
+
     fn index_of(&self, id: Id) -> Option<usize> {
         self.actors.iter().position(|actor| actor.id == id)
     }

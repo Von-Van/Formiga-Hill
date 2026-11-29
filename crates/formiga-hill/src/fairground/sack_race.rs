@@ -685,6 +685,11 @@ impl SackRace {
             {
                 racer.squares_up_to = None;
                 racer.squaring_since = Some(now);
+                // The lineup is shown through each racer's own steps, so the moment is played
+                // the same way, and then it waits at the line as before.
+                let mut steps: Vec<Step> = BondMoment::SquareUp.beats().map(Step::Beat).to_vec();
+                steps.push(Step::Beat(Beat::new(ActionKind::Idle, racer.face, 600.0)));
+                ground.direct(racer.id, steps, now);
                 if racer.id < rival {
                     self.events.push(Event::SquareUp {
                         racer: racer.id,
@@ -1158,23 +1163,7 @@ impl SackRace {
                     .racers
                     .iter()
                     .any(|r| matches!(r.doing, Doing::Jumped { .. }));
-                let squaring = racer
-                    .squaring_since
-                    .map(|since| now - since)
-                    .filter(|elapsed| *elapsed < BondMoment::SquareUp.seconds());
-                if let Some(elapsed) = squaring
-                    && matches!(self.phase, Phase::LiningUp { .. })
-                {
-                    // With motion reduced, the second pose is held throughout: down low and
-                    // ready to go.
-                    let (gesture, face) = if self.reduce_motion {
-                        BondMoment::SquareUp.poses().1
-                    } else {
-                        BondMoment::SquareUp.pose_at(elapsed)
-                    };
-                    look.clip = BodyClip::Gesture(gesture);
-                    look.face = face;
-                } else if jumped {
+                if jumped {
                     look.face = ExpressionKind::Curious;
                 } else if matches!(self.phase, Phase::Steady { .. }) {
                     look.clip = BodyClip::Gesture(Gesture::Crouch);
@@ -1801,16 +1790,26 @@ mod tests {
         let (a, b) = (cast.members[1].id, cast.members[3].id);
         let (mut ground, mut race) = ready(&cast);
         race.start(&mut ground, &cast, &[a, b], 6.0);
+        // What the racers are seen doing, as the scene draws them.
         let mut struts = 0;
-        let run = run(&mut ground, &mut race, &cast, 6.0, 300.0, |race, _, now| {
-            if matches!(race.phase, Phase::LiningUp { .. }) {
-                for index in 0..race.racers.len() {
-                    if race.look(index, now).clip == BodyClip::Gesture(Gesture::Strut) {
-                        struts += 1;
+        let run = run(
+            &mut ground,
+            &mut race,
+            &cast,
+            6.0,
+            300.0,
+            |race, ground, _| {
+                if matches!(race.phase, Phase::LiningUp { .. }) {
+                    for id in [a, b] {
+                        if ground.beat_of(id).map(|beat| beat.clip)
+                            == Some(BodyClip::Gesture(Gesture::Strut))
+                        {
+                            struts += 1;
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
         let squared = run
             .events
             .iter()
