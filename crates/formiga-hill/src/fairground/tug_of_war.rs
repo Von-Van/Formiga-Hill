@@ -1558,6 +1558,17 @@ mod tests {
         );
         let ids: Vec<Id> = cast.ids().collect();
         let sides = (vec![ids[0], ids[2]], vec![ids[1], ids[3]]);
+        // Seen doing it, as the scene draws them.
+        let (mut ground, mut tug) = ready(&cast);
+        tug.start(&mut ground, &cast, &[], Some(sides.clone()), 6.0);
+        let mut chins_up = [false; 2];
+        run(&mut ground, &mut tug, &cast, 6.0, 300.0, |_, ground, _| {
+            for (seen, id) in chins_up.iter_mut().zip([ids[0], ids[1]]) {
+                *seen |= ground.beat_of(id).map(|beat| beat.clip)
+                    == Some(BodyClip::Gesture(Gesture::Strut));
+            }
+        });
+        assert_eq!(chins_up, [true, true]);
         let (events, _) = bout(&cast, Some(sides.clone()));
         let squared = events
             .iter()
@@ -1607,6 +1618,37 @@ mod tests {
 
     #[test]
     fn a_close_friend_goes_to_comfort_one_who_lost() {
+        // Seen doing it, as the scene draws it: a paw out, then close in.
+        let cast = crate::cast::standing_sample(
+            |snapshot| {
+                *snapshot = of_strength(|index| index >= 2);
+                bond(snapshot, 0, 1, Band::High, Band::None);
+            },
+            &[],
+            &[],
+        );
+        let ids: Vec<Id> = cast.ids().collect();
+        let (mut ground, mut tug) = ready(&cast);
+        tug.start(
+            &mut ground,
+            &cast,
+            &[],
+            Some((vec![ids[0]], vec![ids[2], ids[3]])),
+            6.0,
+        );
+        let mut seen = Vec::new();
+        run(&mut ground, &mut tug, &cast, 6.0, 300.0, |_, ground, _| {
+            if let Some(BodyClip::Gesture(gesture)) = ground.beat_of(ids[1]).map(|beat| beat.clip)
+                && seen.last() != Some(&gesture)
+            {
+                seen.push(gesture);
+            }
+        });
+        let reach = seen
+            .iter()
+            .position(|g| *g == Gesture::Reach)
+            .expect("a paw out");
+        assert!(seen[reach..].contains(&Gesture::Tend), "{seen:?}");
         let (events, ids) = a_loser_and_its_friend(|_| {}, &[], &[]);
         assert!(
             events.contains(&Event::Comforts {

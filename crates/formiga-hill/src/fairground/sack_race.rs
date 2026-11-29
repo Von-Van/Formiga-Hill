@@ -685,6 +685,14 @@ impl SackRace {
             {
                 racer.squares_up_to = None;
                 racer.squaring_since = Some(now);
+                // The lineup is shown through each racer's own steps, so the moment is played
+                // the same way, and then it waits at the line as before. These steps replace the
+                // lineup's, so they turn it to the course first, as those did: one that came to
+                // the line from the far side would otherwise square up facing away.
+                let mut steps = vec![Step::FaceX(racer.x(-TOE) + 100.0)];
+                steps.extend(BondMoment::SquareUp.beats().map(Step::Beat));
+                steps.push(Step::Beat(Beat::new(ActionKind::Idle, racer.face, 600.0)));
+                ground.direct(racer.id, steps, now);
                 if racer.id < rival {
                     self.events.push(Event::SquareUp {
                         racer: racer.id,
@@ -1158,23 +1166,7 @@ impl SackRace {
                     .racers
                     .iter()
                     .any(|r| matches!(r.doing, Doing::Jumped { .. }));
-                let squaring = racer
-                    .squaring_since
-                    .map(|since| now - since)
-                    .filter(|elapsed| *elapsed < BondMoment::SquareUp.seconds());
-                if let Some(elapsed) = squaring
-                    && matches!(self.phase, Phase::LiningUp { .. })
-                {
-                    // With motion reduced, the second pose is held throughout: down low and
-                    // ready to go.
-                    let (gesture, face) = if self.reduce_motion {
-                        BondMoment::SquareUp.poses().1
-                    } else {
-                        BondMoment::SquareUp.pose_at(elapsed)
-                    };
-                    look.clip = BodyClip::Gesture(gesture);
-                    look.face = face;
-                } else if jumped {
+                if jumped {
                     look.face = ExpressionKind::Curious;
                 } else if matches!(self.phase, Phase::Steady { .. }) {
                     look.clip = BodyClip::Gesture(Gesture::Crouch);
@@ -1801,16 +1793,26 @@ mod tests {
         let (a, b) = (cast.members[1].id, cast.members[3].id);
         let (mut ground, mut race) = ready(&cast);
         race.start(&mut ground, &cast, &[a, b], 6.0);
+        // What the racers are seen doing, as the scene draws them.
         let mut struts = 0;
-        let run = run(&mut ground, &mut race, &cast, 6.0, 300.0, |race, _, now| {
-            if matches!(race.phase, Phase::LiningUp { .. }) {
-                for index in 0..race.racers.len() {
-                    if race.look(index, now).clip == BodyClip::Gesture(Gesture::Strut) {
-                        struts += 1;
+        let run = run(
+            &mut ground,
+            &mut race,
+            &cast,
+            6.0,
+            300.0,
+            |race, ground, _| {
+                if matches!(race.phase, Phase::LiningUp { .. }) {
+                    for id in [a, b] {
+                        if ground.beat_of(id).map(|beat| beat.clip)
+                            == Some(BodyClip::Gesture(Gesture::Strut))
+                        {
+                            struts += 1;
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
         let squared = run
             .events
             .iter()
@@ -1834,6 +1836,59 @@ mod tests {
         race.start(&mut ground, &polite, &[a, b], 6.0);
         let run = run_race(&mut ground, &mut race, &polite);
         assert!(!run.iter().any(|e| matches!(e, Event::SquareUp { .. })));
+    }
+
+    #[test]
+    fn rivals_coming_to_the_line_from_the_far_side_square_up_facing_the_course() {
+        let cast = crate::cast::standing_sample(
+            |_| {},
+            &[(1, 3, formiga_travel::Standing::Rivals, None)],
+            &[],
+        );
+        let (a, b) = (cast.members[1].id, cast.members[3].id);
+        // One beside the line and one far past it, so it arrives later, walking back; then both
+        // far past it, so both are put at the line together when the lineup runs out of time.
+        for far in [vec![b], vec![a, b]] {
+            let (mut ground, mut race) = ready(&cast);
+            for id in [a, b] {
+                let x = if far.contains(&id) {
+                    370.0
+                } else {
+                    START_X - 20.0
+                };
+                ground.teleport(id, (x, LANES.0 + 10.0));
+            }
+            race.start(&mut ground, &cast, &[a, b], 6.0);
+            let mut squaring = 0;
+            run(
+                &mut ground,
+                &mut race,
+                &cast,
+                6.0,
+                300.0,
+                |race, ground, _| {
+                    if !matches!(race.phase, Phase::LiningUp { .. }) {
+                        return;
+                    }
+                    for id in [a, b] {
+                        let squaring_up =
+                            matches!(
+                                ground.beat_of(id).map(|beat| beat.clip),
+                                Some(BodyClip::Gesture(Gesture::Strut | Gesture::Crouch))
+                            ) && race.racer(id).is_some_and(|r| r.squaring_since.is_some());
+                        if squaring_up {
+                            squaring += 1;
+                            assert_eq!(
+                                ground.facing_right(id),
+                                Some(true),
+                                "squared up facing away from the course (far: {far:?})"
+                            );
+                        }
+                    }
+                },
+            );
+            assert!(squaring > 0, "nobody squared up (far: {far:?})");
+        }
     }
 
     fn run_race(ground: &mut Playground, race: &mut SackRace, cast: &Cast) -> Vec<Event> {
